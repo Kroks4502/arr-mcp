@@ -287,14 +287,14 @@ describe('grab_release', () => {
 describe('grab_release with a magnet', () => {
     const MAGNET = 'magnet:?xt=urn:btih:c12fe1c06bba254a9dc9f519b335aa7c1367a88a&dn=Some.Release';
 
-    function clientHarness(opts: { existing?: unknown[]; qbittorrent?: boolean; crossChecks?: CrossChecker } = {}) {
-        const sent: { path: string; method: string; body: string | undefined }[] = [];
+    function clientHarness(opts: { existing?: unknown[]; qbittorrent?: boolean; crossChecks?: CrossChecker; categoryPath?: string } = {}) {
+        const sent: { path: string; method: string; body: string | undefined; multipart?: FormData }[] = [];
 
         const impl = (async (input: string | URL | Request, init?: RequestInit) => {
             const url = new URL(input instanceof Request ? input.url : String(input));
             const method = init?.method ?? 'GET';
             const body = typeof init?.body === 'string' ? init.body : undefined;
-            sent.push({ path: url.pathname, method, body });
+            sent.push({ path: url.pathname, method, body, ...(init?.body instanceof FormData ? { multipart: init.body } : {}) });
 
             if (url.pathname === '/transmission/rpc') {
                 const rpc = JSON.parse(body ?? '{}') as { method?: string };
@@ -321,6 +321,7 @@ describe('grab_release with a magnet', () => {
                           : 'c12fe1c06bba254a9dc9f519b335aa7c1367a88a';
                 return jsonResponse({ result, error: null, id: 1 });
             }
+            if (url.pathname === '/api/v2/torrents/categories') return jsonResponse({ test: { name: 'test', savePath: opts.categoryPath ?? '/downloads/test' } });
             if (url.pathname === '/api/v2/torrents/info') return jsonResponse(opts.existing ?? []);
             if (url.pathname === '/api/v2/torrents/add') return new Response('Ok.', { status: 200 });
             return jsonResponse({ message: 'not found' }, 404);
@@ -359,6 +360,60 @@ describe('grab_release with a magnet', () => {
 
         return { call: (a: Record<string, unknown>) => call(a), sent };
     }
+
+    const metainfo = (host = 'tracker.example') => {
+        const info = Buffer.concat([
+            Buffer.from('d6:lengthi1e4:name8:test.txt12:piece lengthi16384e6:pieces20:'),
+            Buffer.alloc(20, 1), Buffer.from('e')
+        ]);
+        const announce = `https://${host}/announce`;
+        return Buffer.concat([Buffer.from(`d8:announce${announce.length}:${announce}4:info`), info, Buffer.from('e')]);
+    };
+    const fileCall = { service: 'qbittorrent', torrent_base64: metainfo().toString('base64'), category: 'test' };
+
+    it('previews a supplied torrent file and binds the destination before multipart upload', async () => {
+        const h = clientHarness();
+        const first = await h.call(fileCall);
+        expect(first.structuredContent.summary).toContain('test.txt');
+        expect(first.structuredContent.effects.join(' ')).toContain('/downloads/test');
+        expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+        const second = await h.call({ ...fileCall, confirm: first.structuredContent.confirm_token });
+        expect(second.structuredContent.applied).toBe(true);
+        const form = h.sent.find(s => s.path === '/api/v2/torrents/add')?.multipart;
+        const file = form?.get('torrents');
+        expect(file).toBeInstanceOf(Blob);
+        if (!(file instanceof Blob)) throw new Error('Missing upload');
+        expect(Buffer.from(await file.arrayBuffer())).toEqual(metainfo());
+        expect(form?.get('category')).toBe('test');
+        expect(form?.get('savepath')).toBe('/downloads/test');
+        expect(form?.get('autoTMM')).toBe('false');
+    });
+
+    it('refuses to replay the token for a different file with the same info hash', async () => {
+        const h = clientHarness();
+        const first = await h.call(fileCall);
+        const second = await h.call({ ...fileCall, torrent_base64: metainfo('different.example').toString('base64'), confirm: first.structuredContent.confirm_token });
+        expect(second.structuredContent.applied).toBe(false);
+        expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+    });
+
+    it('refuses invalid torrent data or a path outside the named category', async () => {
+        const h = clientHarness();
+        await expect(h.call({ ...fileCall, torrent_base64: Buffer.from('not a torrent').toString('base64') })).rejects.toThrow(/metainfo/);
+        await expect(h.call({ ...fileCall, save_path: '/wrong' })).rejects.toThrow(/exactly match/);
+        await expect(h.call({ ...fileCall, category: 'missing' })).rejects.toThrow(/category/);
+        await expect(h.call({ ...fileCall, magnet: MAGNET })).rejects.toThrow(/only one/);
+        expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+    });
+
+    it('does not upload a duplicate file to qBittorrent', async () => {
+        const h = clientHarness({ existing: [{}] });
+        const first = await h.call(fileCall);
+        const result = await h.call({ ...fileCall, confirm: first.structuredContent.confirm_token });
+        expect(result.structuredContent.applied).toBe(false);
+        expect(result.structuredContent.noop).toBe(true);
+        expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+    });
 
     it('names the hash and says nothing vetted the link', async () => {
         const h = clientHarness();

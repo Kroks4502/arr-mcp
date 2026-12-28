@@ -8,7 +8,7 @@ const CIRCUIT_THRESHOLD = 5;
 const CIRCUIT_COOLDOWN_MS = 60_000;
 
 /** JSON everywhere but qBittorrent, whose WebUI takes form fields. */
-type RequestBody = { readonly json: unknown } | { readonly form: Record<string, string> };
+type RequestBody = { readonly json: unknown } | { readonly form: Record<string, string> } | { readonly multipart: FormData };
 
 /** `text` for qBittorrent's `/api/v2/app/version`, which answers `v5.0.4`;
  *  a bare string that is not valid JSON. */
@@ -81,8 +81,8 @@ const followable = (from: URL, to: URL): boolean =>
         to.hostname === from.hostname &&
         (to.port === '' || to.port === from.port));
 
-const encodeBody = (body: RequestBody): { contentType: string; payload: string } =>
-    'form' in body
+const encodeBody = (body: RequestBody): { contentType?: string; payload: string | FormData } =>
+    'multipart' in body ? { payload: body.multipart } : 'form' in body
         ? { contentType: 'application/x-www-form-urlencoded', payload: new URLSearchParams(body.form).toString() }
         : { contentType: 'application/json', payload: JSON.stringify(body.json) };
 
@@ -246,6 +246,11 @@ export class ServiceHttp {
         return this.#request<string>('POST', path, { form: fields }, false, 'text');
     }
 
+    /** Let fetch supply the multipart boundary. Never auto-retried. */
+    async postMultipartText(path: string, fields: FormData): Promise<string> {
+        return this.#request<string>('POST', path, { multipart: fields }, false, 'text');
+    }
+
     /**
      * Like every write, never auto-retried. `discardBody` because Sonarr's
      * `/episode/monitor` answers with an empty 200; routing that through the
@@ -370,7 +375,7 @@ export class ServiceHttp {
         const url = new URL(this.#basePath + path, this.#baseUrl);
         const headers = new Headers({ Accept: read === 'text' ? '*/*' : 'application/json' });
         const encoded = body === undefined ? undefined : encodeBody(body);
-        if (encoded !== undefined) headers.set('content-type', encoded.contentType);
+        if (encoded?.contentType !== undefined) headers.set('content-type', encoded.contentType);
         if (this.#closeConnection) headers.set('Connection', 'close');
         for (const [name, value] of Object.entries(extraHeaders ?? {})) headers.set(name, value);
 

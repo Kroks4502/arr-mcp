@@ -2248,6 +2248,22 @@ issued for one guid is refused for another, and the same for the indexer.
 A release the *arr rejected on its own criteria can still be grabbed, and the
 preview says which rejections are being overridden.
 
+### A torrent file, straight to qBittorrent
+
+Pass `torrent_base64` (standard base64 of a caller-supplied BitTorrent v1
+metainfo file, up to 1 MiB decoded) instead of `magnet` or release arguments.
+No URL or server file path is accepted. Do not submit private tracker
+credentials through MCP. An optional `category` must already exist in
+qBittorrent with an absolute save path; `save_path` may only assert that
+configured path, not override it. Without a category, the client default
+applies. The preview names the file, info hash, destination and contact hosts.
+The token binds the digest of the entire file and the resolved destination;
+the raw file is not stored in the write audit. Duplicate torrents are not
+uploaded again. As with a magnet, no quality profile or import runs.
+Confirmed against qBittorrent 5.3.2 in an isolated container using Debian
+metainfo: the file appeared in the requested category and duplicate upload was
+a no-op. No payload bytes were downloaded.
+
 ### A magnet, straight to the client
 
 Instead of `guid` and `indexer_id`, this tool takes a `magnet` link addressed

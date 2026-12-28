@@ -22,6 +22,7 @@ import {
     type QueueRemoveCapable,
     type MagnetAdded,
     type MagnetAddCapable,
+    type TorrentFileAddCapable,
     type RemoveQueueOptions,
     type SeedingState,
     type SeedLimitsCapable,
@@ -204,6 +205,7 @@ export class QbittorrentAdapter
         PauseCapable,
         SpeedLimitCapable,
         MagnetAddCapable,
+        TorrentFileAddCapable,
         SeedLimitsCapable,
         TorrentEndpoint
 {
@@ -529,6 +531,34 @@ export class QbittorrentAdapter
             ...(hash === undefined ? {} : { id: hash }),
             duplicate
         };
+    }
+
+    /** The operator defines the category path in qBittorrent, not the caller. */
+    async torrentCategory(category: string): Promise<string> {
+        const categories = await this.#http.get<Record<string, { savePath?: string }>>(`${API}/torrents/categories`);
+        const row = Object.hasOwn(categories, category) ? categories[category] : undefined;
+        if (typeof row?.savePath !== 'string' || row.savePath === '') {
+            throw new ServiceError('NotFound', this.id, 'No existing torrent category with an explicit save path matches that name.');
+        }
+        return row.savePath;
+    }
+
+    async addTorrentFile(bytes: Uint8Array, hash: string, destination?: { category: string; savePath: string }): Promise<MagnetAdded> {
+        if ((await this.#torrents(hash)).length > 0) return { id: hash, duplicate: true };
+        const form = new FormData();
+        form.append('torrents', new Blob([Uint8Array.from(bytes)], { type: 'application/x-bittorrent' }), 'upload.torrent');
+        if (destination !== undefined) {
+            form.set('category', destination.category);
+            form.set('savepath', destination.savePath);
+            form.set('autoTMM', 'false');
+        }
+        const answer = await this.#http.postMultipartText(`${API}/torrents/add`, form);
+        if (!addAccepted(answer)) {
+            throw new ServiceError('UpstreamError', this.id, 'qBittorrent refused the torrent file.', {
+                remedy: 'Check the metainfo file and the destination category in qBittorrent.'
+            });
+        }
+        return { id: hash, duplicate: false };
     }
 
     /** `hashes` is `|`-separated with `all` as a keyword, so only one bare hash may reach it. */
