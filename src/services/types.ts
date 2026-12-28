@@ -2195,6 +2195,14 @@ export interface MagnetAddCapable {
 export const hasMagnetAdd = (a: ServiceAdapter): a is ServiceAdapter & MagnetAddCapable =>
     typeof (a as Partial<MagnetAddCapable>).addMagnet === 'function';
 
+/** Operator-defined download categories, independent of write permission. */
+export interface TorrentCategoriesCapable {
+    listTorrentCategories(): Promise<{ name: string; savePath: string }[]>;
+}
+
+export const hasTorrentCategories = (a: ServiceAdapter): a is ServiceAdapter & TorrentCategoriesCapable =>
+    typeof (a as Partial<TorrentCategoriesCapable>).listTorrentCategories === 'function';
+
 export interface TorrentFileAddCapable {
     torrentCategory(category: string): Promise<string>;
     addTorrentFile(bytes: Uint8Array, hash: string, destination?: { category: string; savePath: string }): Promise<MagnetAdded>;
