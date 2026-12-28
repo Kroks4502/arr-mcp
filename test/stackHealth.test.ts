@@ -13,6 +13,7 @@ import type {
 } from '../src/services/types.ts';
 import type { ServiceInstance } from '../src/config/instances.ts';
 import { buildStackHealth, registerStackHealth } from '../src/tools/stackHealth.ts';
+import { QbittorrentAdapter } from '../src/services/qbittorrent.ts';
 import { buildInstanceOptions, registerGetInstanceOptions } from '../src/tools/instanceOptions.ts';
 import { flush } from './helpers/flush.ts';
 
@@ -873,6 +874,22 @@ describe('get_stack_health add options', () => {
                     tags: ['4k']
                 }
             ]);
+        });
+
+        it('reads qBittorrent categories and distinguishes explicit destinations without writing', async () => {
+            const calls: string[] = [];
+            const adapter = new QbittorrentAdapter({ url: 'http://192.0.2.10:8080', timeout_ms: 1000, permissions: { safe_write: false, destructive: false } }, async (input, init) => {
+                const url = new URL(String(input));
+                calls.push(`${init?.method ?? 'GET'} ${url.pathname}`);
+                return Response.json({ movies: { savePath: '/downloads/movies' }, default: { savePath: '' }, relative: { savePath: 'relative' } });
+            });
+            const opts = await buildInstanceOptions([adapter], { service: 'qbittorrent' }, noop);
+            expect(opts[0]?.torrentCategories).toEqual([
+                { name: '<<untrusted:qbittorrent.category>>default<</>>', savePath: '', explicitAbsolutePath: false },
+                { name: '<<untrusted:qbittorrent.category>>movies<</>>', savePath: '<<untrusted:qbittorrent.savePath>>/downloads/movies<</>>', explicitAbsolutePath: true },
+                { name: '<<untrusted:qbittorrent.category>>relative<</>>', savePath: '<<untrusted:qbittorrent.savePath>>relative<</>>', explicitAbsolutePath: false }
+            ]);
+            expect(calls).toEqual(['GET /api/v2/torrents/categories']);
         });
 
         it('returns nothing for a service that is not configured', async () => {

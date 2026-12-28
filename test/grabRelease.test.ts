@@ -371,6 +371,59 @@ describe('grab_release with a magnet', () => {
     };
     const fileCall = { service: 'qbittorrent', torrent_base64: metainfo().toString('base64'), category: 'test' };
 
+    const officialUrl = 'https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/debian-13.8.0-amd64-netinst.iso.torrent';
+
+    it('fetches official metainfo for preview and confirmation without a separate key', async () => {
+        const h = clientHarness();
+        const fetcher = vi.fn(async () => new Response(Uint8Array.from(metainfo())));
+        vi.stubGlobal('fetch', fetcher);
+        try {
+            const args = { service: 'qbittorrent', torrent_url: officialUrl, category: 'test' };
+            const first = (await h.call(args)).structuredContent;
+            expect(first.applied).toBe(false);
+            expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+            const second = (await h.call({ ...args, confirm: first.confirm_token })).structuredContent;
+            expect(second.applied).toBe(true);
+            expect(fetcher).toHaveBeenCalledTimes(2);
+            expect(fetcher).toHaveBeenCalledWith(officialUrl, expect.objectContaining({ redirect: 'error', credentials: 'omit' }));
+            expect(h.sent.find(s => s.path === '/api/v2/torrents/add')?.multipart?.get('category')).toBe('test');
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('rejects changed official metainfo after preview', async () => {
+        const h = clientHarness();
+        vi.stubGlobal('fetch', vi.fn()
+            .mockResolvedValueOnce(new Response(Uint8Array.from(metainfo())))
+            .mockResolvedValueOnce(new Response(Uint8Array.from(metainfo('changed.example')))));
+        try {
+            const args = { service: 'qbittorrent', torrent_url: officialUrl };
+            const first = (await h.call(args)).structuredContent;
+            const second = (await h.call({ ...args, confirm: first.confirm_token })).structuredContent;
+            expect(second.applied).toBe(false);
+            expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('rejects external URLs and oversized metainfo before uploading', async () => {
+        const h = clientHarness();
+        const fetcher = vi.fn(async () => new Response(new Uint8Array(1024 * 1024 + 1)));
+        vi.stubGlobal('fetch', fetcher);
+        try {
+            for (const url of ['http://127.0.0.1/a.torrent', 'https://cdimage.debian.org.evil.test/a.torrent', officialUrl + '?secret=1', officialUrl + '\n', 'https://example.test/a.torrent']) {
+                await expect(h.call({ service: 'qbittorrent', torrent_url: url })).rejects.toThrow(/Only official Debian/);
+            }
+            expect(fetcher).not.toHaveBeenCalled();
+            await expect(h.call({ service: 'qbittorrent', torrent_url: officialUrl })).rejects.toThrow(/exceeds 1 MiB/);
+            expect(h.sent.filter(s => s.method === 'POST')).toHaveLength(0);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
     it('previews a supplied torrent file and binds the destination before multipart upload', async () => {
         const h = clientHarness();
         const first = await h.call(fileCall);
