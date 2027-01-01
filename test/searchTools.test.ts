@@ -1673,3 +1673,11 @@ describe('Rotten Tomatoes and IMDb from Seerr', () => {
         expect(result.ratings).toBeUndefined();
     });
 });
+
+it('retains Prowlarr release identity for a subsequent grab', async () => {
+    const adapter = new ProwlarrAdapter(keyed(9696), serving({ '/api/v1/search': [
+        { guid: 'linux-iso', indexerId: 3, title: 'Debian Linux ISO', protocol: 'torrent' }
+    ] }));
+    const result = await buildSearchMedia([adapter], {query: 'Debian', source: 'indexers', detail: 'minimal', limit: 10});
+    expect(result.items[0]).toMatchObject({ id: 'linux-iso', indexerId: 3 });
+});

@@ -8,6 +8,7 @@ import { ConfirmTokens } from '../src/core/confirm.ts';
 import { permissionSourceFrom } from '../src/core/permissions.ts';
 import { DelugeAdapter } from '../src/services/deluge.ts';
 import { QbittorrentAdapter } from '../src/services/qbittorrent.ts';
+import { ProwlarrAdapter } from '../src/services/prowlarr.ts';
 import { RadarrAdapter } from '../src/services/radarr.ts';
 import { SonarrAdapter } from '../src/services/sonarr.ts';
 import { WhisparrAdapter } from '../src/services/whisparr.ts';
@@ -73,7 +74,7 @@ function harness(
 
     const impl = (async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(input instanceof Request ? input.url : String(input));
-        if ((init?.method ?? 'GET') === 'POST' && url.pathname === '/api/v3/release') {
+        if ((init?.method ?? 'GET') === 'POST' && (url.pathname === '/api/v3/release' || url.pathname === '/api/v1/search')) {
             grabbed.push(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined);
             return new Response('', { status: 200 });
         }
@@ -83,6 +84,10 @@ function harness(
             if (opts.item !== undefined) return jsonResponse(opts.item);
         }
         if (url.pathname === '/api/v3/release') searched.push(url.search);
+        if (url.pathname === '/api/v1/search') {
+            searched.push(url.search);
+            return jsonResponse(opts.releases ?? [release({ guid: 'linux-iso', title: 'Debian Linux ISO', protocol: 'torrent' })]);
+        }
         if (url.pathname === '/api/v3/release') return jsonResponse(opts.releases ?? [release()]);
         return jsonResponse({ message: 'not found' }, 404);
     }) as unknown as typeof fetch;
@@ -100,14 +105,14 @@ function harness(
         server as never,
         {
             permissions: permissionSourceFrom(
-                instancesOf(opts.permissions ?? { radarr: tiered(true), sonarr: tiered(true), whisparr: tiered(true) })
+                instancesOf(opts.permissions ?? { radarr: tiered(true), sonarr: tiered(true), whisparr: tiered(true), prowlarr: tiered(true) })
             ),
             confirm: new ConfirmTokens(),
             audit,
             library: { invalidate: vi.fn() } as unknown as LibraryLoader,
             ...(opts.crossChecks === undefined ? {} : { crossChecks: opts.crossChecks })
         },
-        [new RadarrAdapter(radarr, impl), new SonarrAdapter(keyed(8989), impl), new WhisparrAdapter(keyed(6969), impl)]
+        [new RadarrAdapter(radarr, impl), new SonarrAdapter(keyed(8989), impl), new WhisparrAdapter(keyed(6969), impl), new ProwlarrAdapter(keyed(9696), impl)]
     );
 
     return { call: (a: Record<string, unknown>) => call(a), grabbed, searched, audit, reads };
@@ -673,5 +678,48 @@ describe('grab_release by release title', () => {
 
     it('refuses a title and a guid together', async () => {
         await expect(harness().call({ ...TITLE, guid: 'abc', indexer_id: 3 })).rejects.toThrow(/send one/);
+    });
+});
+
+describe('Prowlarr grab_release', () => {
+    const args = { service: 'prowlarr', query: 'Debian Linux ISO', guid: 'linux-iso', indexer_id: 3, download_client_id: 7 };
+
+    it('previews and submits only the selected cached release to Prowlarr', async () => {
+        const h = harness();
+        const preview = await h.call(args);
+        expect(preview.structuredContent.summary).toContain('Debian Linux ISO');
+        expect(h.grabbed).toEqual([]);
+        const applied = await h.call({ ...args, confirm: preview.structuredContent.confirm_token });
+        expect(applied.structuredContent.applied).toBe(true);
+        expect(h.grabbed).toEqual([{ guid: 'linux-iso', indexerId: 3, downloadClientId: 7 }]);
+    });
+
+    it('does not change the client on confirmation', async () => {
+        const h = harness();
+        const preview = await h.call(args);
+        const result = await h.call({ ...args, download_client_id: 8, confirm: preview.structuredContent.confirm_token });
+        expect(result.structuredContent.applied).toBe(false);
+        expect(result.structuredContent.confirm_error).toMatch(/different/);
+        expect(h.grabbed).toEqual([]);
+    });
+
+    it('does not grab a release that no longer appears in search', async () => {
+        const h = harness();
+        await expect(h.call({ ...args, guid: 'missing' })).rejects.toThrow(/no longer on offer/);
+        expect(h.grabbed).toEqual([]);
+    });
+
+    it('respects Prowlarr write permissions', async () => {
+        const h = harness({ permissions: { prowlarr: tiered(false) } });
+        await expect(h.call(args)).rejects.toThrow(/safe_write/);
+        expect(h.grabbed).toEqual([]);
+    });
+
+    it('omits the optional client when Prowlarr chooses it', async () => {
+        const h = harness();
+        const { download_client_id: _client, ...defaultClient } = args;
+        const preview = await h.call(defaultClient);
+        await h.call({ ...defaultClient, confirm: preview.structuredContent.confirm_token });
+        expect(h.grabbed).toEqual([{ guid: 'linux-iso', indexerId: 3 }]);
     });
 });

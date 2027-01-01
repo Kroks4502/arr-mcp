@@ -2,10 +2,11 @@ import { instanceId } from '../config/instances.ts';
 import type { ConfigByService, ServiceId } from '../config/schema.ts';
 import { apiKeyHeader } from '../core/auth.ts';
 import { ServiceError } from '../core/errors.ts';
-import { fenceText } from '../core/fence.ts';
+import { fenceText, sanitizeGuid } from '../core/fence.ts';
 import { ServiceHttp } from '../core/http.ts';
 import { postArrCommand, readArrCommands } from './arrCommands.ts';
 import { readSeedCriteria } from './arrSeedCriteria.ts';
+import { RELEASE_SEARCH_TIMEOUT_MS } from './arrRelease.ts';
 import { arrFailedHealthChecks, arrRecentLogs } from './arrSystem.ts';
 import type { components } from './generated/prowlarr.ts';
 import {
@@ -17,6 +18,7 @@ import {
     type HealthCheck,
     type HealthCheckCapable,
     type IndexerCapable,
+    type IndexerReleaseGrabCapable,
     type IndexerDefinition,
     type IndexerLookups,
     type IndexerRejection,
@@ -81,6 +83,7 @@ type RawHistoryRecord = {
 };
 type RawRelease = {
     guid?: string;
+    indexerId?: number;
     title?: string;
     indexer?: string;
     size?: number;
@@ -104,6 +107,7 @@ export class ProwlarrAdapter
         IndexerCapable,
         IndexerWriteCapable,
         SearchCapable,
+        IndexerReleaseGrabCapable,
         LibraryScanCapable,
         CommandStatusCapable,
         SeedCriteriaCapable
@@ -426,13 +430,14 @@ export class ProwlarrAdapter
     async search(query: string, source: SearchSource): Promise<SearchHit[]> {
         if (source !== 'indexers') return [];
 
-        const releases = await this.#http.getArray<RawRelease>(`/api/v1/search?query=${encodeURIComponent(query)}`);
+        const releases = await this.#http.getArray<RawRelease>(`/api/v1/search?query=${encodeURIComponent(query)}`, { timeoutMs: RELEASE_SEARCH_TIMEOUT_MS, retry: false });
 
         return releases.map((r, index) => ({
             service: this.id,
             source: 'indexers' as const,
             kind: 'release' as const,
-            id: r.guid ?? String(index),
+            id: r.guid === undefined ? String(index) : sanitizeGuid(r.guid),
+            ...(typeof r.guid === 'string' && r.guid.length > 0 && r.guid === sanitizeGuid(r.guid) && typeof r.indexerId === 'number' && Number.isInteger(r.indexerId) && r.indexerId > 0 ? { indexerId: r.indexerId } : {}),
             // The single most important fenceText call in the codebase: this
             // string was chosen by whoever uploaded to a public indexer.
             title: fenceText(r.title ?? '', { service: this.id, field: 'title' }),
@@ -444,6 +449,26 @@ export class ProwlarrAdapter
             ...(r.seeders === undefined ? {} : { seeders: r.seeders }),
             ...(r.publishDate === undefined ? {} : { publishDate: r.publishDate })
         }));
+    }
+
+    async grabIndexerRelease(opts: { guid: string; indexerId: number; downloadClientId?: number }): Promise<void> {
+        try {
+            await this.#http.post('/api/v1/search', opts, true, { timeoutMs: RELEASE_SEARCH_TIMEOUT_MS });
+        } catch (err) {
+            if (err instanceof ServiceError && err.status === 404) {
+                throw new ServiceError('NotFound', this.id, 'release no longer in Prowlarr search cache', {
+                    remedy: 'Search again and preview the selected release before confirming.',
+                    cause: err, status: 404
+                });
+            }
+            if (err instanceof ServiceError && err.status === 409) {
+                throw new ServiceError('UpstreamError', this.id, 'Prowlarr or its download client rejected the release', {
+                    remedy: 'Check the Prowlarr history and the download client queue before retrying.',
+                    cause: err, status: 409
+                });
+            }
+            throw err;
+        }
     }
 
     async testConnection(): Promise<ConnectionDiagnosis> {

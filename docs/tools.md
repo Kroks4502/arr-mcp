@@ -87,7 +87,7 @@ A write is listed only when one of these is configured, and a read too with `too
 | `delete_request` ✎ | Seerr |
 | `add_media` ✎ | Radarr, Sonarr, Whisparr, Lidarr, Shelfmark |
 | `update_media` ✎ | Radarr, Sonarr, Lidarr |
-| `grab_release` ✎ | Radarr, Sonarr, Whisparr, Lidarr, Transmission, qBittorrent, Deluge, Shelfmark |
+| `grab_release` ✎ | Radarr, Sonarr, Whisparr, Lidarr, Transmission, qBittorrent, Deluge, Shelfmark, Prowlarr |
 | `request_media` ✎ | Seerr |
 | `pause_downloads` ✎ | SABnzbd, NZBGet, Transmission, qBittorrent, Deluge |
 | `retry_download` ✎ | SABnzbd, NZBGet, Shelfmark |
@@ -2247,6 +2247,20 @@ issued for one guid is refused for another, and the same for the indexer.
 
 A release the *arr rejected on its own criteria can still be grabbed, and the
 preview says which rejections are being overridden.
+
+### Prowlarr: send an indexer release to its download client
+
+Run `search_media` with `source: "indexers"`, then call `grab_release`
+with `service: "prowlarr"`, the same `query`, the selected hit's `id`
+as `guid`, and its `indexerId` as `indexer_id`. If needed, specify
+`download_client_id` (the ID configured in Prowlarr), otherwise Prowlarr
+chooses the client. Preview and confirmation refresh the search and require
+the exact release. The confirmation token also binds the requested client.
+Prowlarr supplies its own torrent or NZB to the download client; no file
+or magnet is transferred through MCP. No media manager imports it.
+Prowlarr must have a configured download client and `safe_write` enabled.
+Check the download client queue after a timeout or conflict instead of
+retrying blindly.
 
 ### A magnet, straight to the client
 

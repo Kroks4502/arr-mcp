@@ -1481,6 +1481,8 @@ export type SearchHit = {
     /** An album only: Lidarr's type, such as Album, EP or Single. */
     albumType?: string;
     indexer?: string;
+    /** Prowlarr indexer ID, paired with the release GUID in id. */
+    indexerId?: number;
     sizeBytes?: number;
     seeders?: number;
     publishDate?: string;
@@ -1499,6 +1501,15 @@ export interface SearchCapable {
 
 export const hasSearch = (a: ServiceAdapter): a is ServiceAdapter & SearchCapable =>
     typeof (a as Partial<SearchCapable>).search === 'function';
+
+/** Send a release found through a Prowlarr indexer to its configured client. */
+export interface IndexerReleaseGrabCapable {
+    grabIndexerRelease(opts: { guid: string; indexerId: number; downloadClientId?: number }): Promise<void>;
+}
+
+export const hasIndexerReleaseGrab = (a: ServiceAdapter): a is ServiceAdapter & IndexerReleaseGrabCapable =>
+    typeof (a as Partial<IndexerReleaseGrabCapable>).grabIndexerRelease === 'function';
+
 
 // --- write capabilities ---
 
