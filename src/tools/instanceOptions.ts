@@ -1,12 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import { serviceOf, type ServiceId } from '../config/schema.ts';
-import { fenceText } from '../core/fence.ts';
 import { ServiceError } from '../core/errors.ts';
 import { logger } from '../core/logger.ts';
 import { humanBytes } from '../core/disks.ts';
 import { READ_ONLY, listText, toolInput } from '../core/shape.ts';
-import { hasMediaAdd, hasTorrentCategories, type ServiceAdapter } from '../services/types.ts';
+import { hasMediaAdd, type ServiceAdapter } from '../services/types.ts';
 import { INSTANCE_PARAM_DESCRIPTION } from './resolveInstance.ts';
 
 /**
@@ -27,7 +26,6 @@ type InstanceOptions = {
      */
     rootFolders: { path: string; freeSpaceBytes?: number; unmappedFolders?: string[] }[];
     tags: string[];
-    torrentCategories?: { name: string; savePath: string; explicitAbsolutePath: boolean }[];
 };
 
 type AdapterFilter = { service?: ServiceId | undefined; instance?: string | undefined };
@@ -70,17 +68,8 @@ export async function buildInstanceOptions(
     markDegraded: (id: string) => void
 ): Promise<InstanceOptions[]> {
     const rows = await Promise.all(
-        selectAdapters(adapters, filter).filter(a => hasMediaAdd(a) || hasTorrentCategories(a)).map(async adapter => {
+        selectAdapters(adapters, filter).filter(hasMediaAdd).map(async adapter => {
             try {
-                if (hasTorrentCategories(adapter)) {
-                    const torrentCategories = (await adapter.listTorrentCategories()).map(c => ({
-                        name: fenceText(c.name, { service: adapter.id, field: 'category' }),
-                        savePath: fenceText(c.savePath, { service: adapter.id, field: 'savePath' }),
-                        explicitAbsolutePath: /^(?:\/|[a-zA-Z]:[\\/]|\\\\)/.test(c.savePath)
-                    }));
-                    return [{ instance: adapter.id, qualityProfiles: [], rootFolders: [], tags: [], torrentCategories }];
-                }
-                if (!hasMediaAdd(adapter)) return [];
                 const [profiles, folders, tags] = await Promise.all([
                     adapter.listQualityProfiles(),
                     adapter.listRootFolders(),
@@ -109,7 +98,7 @@ export async function buildInstanceOptions(
 }
 
 const GetInstanceOptionsInput = toolInput({
-    service: serviceOf(['radarr', 'sonarr', 'whisparr', 'lidarr', 'qbittorrent']).optional(),
+    service: serviceOf(['radarr', 'sonarr', 'whisparr', 'lidarr']).optional(),
     instance: z.string().optional().describe(INSTANCE_PARAM_DESCRIPTION)
 });
 
@@ -127,9 +116,7 @@ const folderText = (f: InstanceOptions['rootFolders'][number]): string => {
 };
 
 const optionsLine = (o: InstanceOptions): string =>
-    o.torrentCategories !== undefined
-        ? `${o.instance} (categories: ${o.torrentCategories.map(c => `${c.name}: ${c.savePath || '(client default)'}${c.explicitAbsolutePath ? '' : ' (no explicit absolute path)'}`).join(', ') || 'none'})`
-        : `${o.instance} (profiles: ${o.qualityProfiles.map(p => `${p.name} (${p.id})`).join(', ') || 'none'}; root folders: ${o.rootFolders.map(folderText).join(', ') || 'none'}; tags: ${o.tags.join(', ') || 'none'})`;
+    `${o.instance} (profiles: ${o.qualityProfiles.map(p => `${p.name} (${p.id})`).join(', ') || 'none'}; root folders: ${o.rootFolders.map(folderText).join(', ') || 'none'}; tags: ${o.tags.join(', ') || 'none'})`;
 
 export function registerGetInstanceOptions(server: McpServer, adapters: readonly ServiceAdapter[]): void {
     server.registerTool(
@@ -138,7 +125,7 @@ export function registerGetInstanceOptions(server: McpServer, adapters: readonly
             title: 'Instance options',
             annotations: READ_ONLY,
             description:
-                'Read configured values, never guess. [[radarr|sonarr|whisparr|lidarr: Profiles, roots with free space and unmappedFolders, and tags for add_media and update_media.]] [[qbittorrent: Categories with save paths and explicitAbsolutePath for grab_release; no writes.]] One row per instance; failed reads in degraded; unknown instance refused.',
+                'Quality profiles, root folders and tags of each {{and: radarr=Radarr; sonarr=Sonarr; whisparr=Whisparr; lidarr=Lidarr}} instance: the values add_media and update_media need, so read them here, never guess. For health use get_stack_health. One row per instance: profiles with ids, root folders with free space and `unmappedFolders`, tags. An instance whose read fails is in `degraded`; an unknown `instance` is refused with the valid ones.',
             inputSchema: GetInstanceOptionsInput,
             outputSchema: GetInstanceOptionsOutput
         },

@@ -23,7 +23,6 @@ import {
     type MagnetAdded,
     type MagnetAddCapable,
     type TorrentFileAddCapable,
-    type TorrentCategoriesCapable,
     type RemoveQueueOptions,
     type SeedingState,
     type SeedLimitsCapable,
@@ -207,7 +206,6 @@ export class QbittorrentAdapter
         SpeedLimitCapable,
         MagnetAddCapable,
         TorrentFileAddCapable,
-        TorrentCategoriesCapable,
         SeedLimitsCapable,
         TorrentEndpoint
 {
@@ -535,23 +533,11 @@ export class QbittorrentAdapter
         };
     }
 
-    async listTorrentCategories(): Promise<{ name: string; savePath: string }[]> {
-        const categories = await this.#http.get<unknown>(`${API}/torrents/categories`);
-        if (typeof categories !== 'object' || categories === null || Array.isArray(categories)) {
-            throw new ServiceError('UpstreamError', this.id, 'Invalid category response from qBittorrent.');
-        }
-        return Object.entries(categories as Record<string, unknown>).map(([name, row]) => {
-            if (typeof row !== 'object' || row === null || !('savePath' in row) || typeof row.savePath !== 'string') {
-                throw new ServiceError('UpstreamError', this.id, 'Invalid category response from qBittorrent.');
-            }
-            return { name, savePath: row.savePath };
-        }).sort((a, b) => a.name.localeCompare(b.name));
-    }
-
     /** The operator defines the category path in qBittorrent, not the caller. */
     async torrentCategory(category: string): Promise<string> {
-        const row = (await this.listTorrentCategories()).find(c => c.name === category);
-        if (row === undefined || row.savePath === '') {
+        const categories = await this.#http.get<Record<string, { savePath?: string }>>(`${API}/torrents/categories`);
+        const row = Object.hasOwn(categories, category) ? categories[category] : undefined;
+        if (typeof row?.savePath !== 'string' || row.savePath === '') {
             throw new ServiceError('NotFound', this.id, 'No existing torrent category with an explicit save path matches that name.');
         }
         return row.savePath;

@@ -59,7 +59,7 @@ A write is listed only when one of these is configured, and a read too with `too
 | --- | --- |
 | `diagnose_media` | any stack |
 | `get_stack_health` | any stack |
-| `get_instance_options` | Radarr, Sonarr, Whisparr, Lidarr, qBittorrent |
+| `get_instance_options` | Radarr, Sonarr, Whisparr, Lidarr |
 | `get_indexers` | Prowlarr |
 | `get_subtitles` | Bazarr |
 | `get_queue` | any stack |
@@ -786,7 +786,7 @@ type, and each of those by instance id, keeping each instance's own order, so
 the order does not depend on which instance answers first. A `limit` that cuts
 the list drops any other type first, then notices, then warnings, then errors.
 
-### Profiles, root folders, tags and download categories: `get_instance_options`
+### Profiles, root folders and tags: `get_instance_options`
 
 `get_instance_options` takes optional `service` and `instance` (an id as `get_stack_health`'s `services`
 lists it); an `instance` that does not exist is refused with the ones that do.
@@ -798,12 +798,6 @@ must be chosen. These are the values `add_media` and `update_media` refuse to
 guess at: with more than one profile they insist you name which. An
 instance whose profile list cannot be read is named in `degraded` and left out
 of `items`.
-
-For qBittorrent, `torrentCategories` lists category names and configured `savePath`
-(fenced display values). `explicitAbsolutePath` says whether the category can
-be selected for a torrent-file upload; empty or relative paths are reported but
-not accepted as explicit destinations. Use the underlying name and path without
-the display markers in `grab_release`. This does not change categories.
 
 Each root folder also carries `unmappedFolders` when the instance reports any:
 the folder names under that root it associates with no item. It is the only
@@ -2258,11 +2252,7 @@ preview says which rejections are being overridden.
 
 Pass `torrent_base64` (standard base64 of a caller-supplied BitTorrent v1
 metainfo file, up to 1 MiB decoded) instead of `magnet` or release arguments.
-No URL or server file path is accepted in `torrent_base64`. Alternatively,
-`torrent_url` accepts official Debian CD image `.iso.torrent` HTTPS URLs only.
-The server reads at most 1 MiB of metainfo, with no redirects or credentials.
-Preview and confirmation bind the URL and exact metainfo digest; nothing is
-queued until confirmation. Arbitrary indexer URLs and tracker pages are not supported. Do not submit private tracker
+No URL or server file path is accepted. Do not submit private tracker
 credentials through MCP. An optional `category` must already exist in
 qBittorrent with an absolute save path; `save_path` may only assert that
 configured path, not override it. Without a category, the client default
@@ -2272,10 +2262,7 @@ the raw file is not stored in the write audit. Duplicate torrents are not
 uploaded again. As with a magnet, no quality profile or import runs.
 Confirmed against qBittorrent 5.3.2 in an isolated container using Debian
 metainfo: the file appeared in the requested category and duplicate upload was
-a no-op. No payload bytes were downloaded. The same isolated qBittorrent
-5.3.2 test also fetched real Debian metainfo via `torrent_url`, listed the
-category, previewed without adding, confirmed, and verified the destination
-and duplicate no-op; the isolated client downloaded zero payload bytes.
+a no-op. No payload bytes were downloaded.
 
 ### A magnet, straight to the client
 
