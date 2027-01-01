@@ -2195,16 +2195,6 @@ export interface MagnetAddCapable {
 export const hasMagnetAdd = (a: ServiceAdapter): a is ServiceAdapter & MagnetAddCapable =>
     typeof (a as Partial<MagnetAddCapable>).addMagnet === 'function';
 
-export interface TorrentFileAddCapable {
-    torrentCategory(category: string): Promise<string>;
-    addTorrentFile(bytes: Uint8Array, hash: string, destination?: { category: string; savePath: string }): Promise<MagnetAdded>;
-}
-
-export const hasTorrentFileAdd = (a: ServiceAdapter): a is ServiceAdapter & TorrentFileAddCapable =>
-    typeof (a as Partial<TorrentFileAddCapable>).addTorrentFile === 'function' &&
-    typeof (a as Partial<TorrentFileAddCapable>).torrentCategory === 'function';
-
-
 /**
  * `name` raw and `display` fenced, for the same reason `RootFolder` splits its
  * path, and discovered the same way, by a match that could never succeed.
